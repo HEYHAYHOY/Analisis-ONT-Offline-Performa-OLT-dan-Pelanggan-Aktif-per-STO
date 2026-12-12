@@ -1,3 +1,4 @@
+import os
 import re
 import numpy as np
 import pandas as pd
@@ -63,14 +64,14 @@ def persen(nilai, desimal=2):
 
 
 @st.cache_data
-def get_sheet_names(uploaded_file):
-    xl = pd.ExcelFile(uploaded_file)
+def get_sheet_names(file_path):
+    xl = pd.ExcelFile(file_path)
     return xl.sheet_names
 
 
 @st.cache_data
-def muat_sheet(uploaded_file, sheet):
-    df = pd.read_excel(uploaded_file, sheet_name=sheet, dtype=str)
+def muat_sheet(file_path, sheet):
+    df = pd.read_excel(file_path, sheet_name=sheet, dtype=str)
     return df.loc[:, [c for c in df.columns if not str(c).startswith("Unnamed")]]
 
 
@@ -95,24 +96,17 @@ def bersihkan(df):
 
 
 # ==============================================================================
-# SIDEBAR: UNGGAH DATA & PARAMETER (P0.2 & P0.3)
+# SIDEBAR: MUAT DATA OTOMATIS & PARAMETER (P0.2 & P0.3)
 # ==============================================================================
 st.sidebar.title("⚙️ Konfigurasi Analisis")
 
-uploaded_file = st.sidebar.file_uploader(
-    "Unggah Berkas Excel (Datek Project.xlsx)",
-    type=["xlsx", "xls"],
-    help="Format harus memiliki kolom NMS GPON standar (AREA, DISTRICT, STO, NE Name, dll).",
-)
+sumber_data = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Datek Project.xlsx")
 
-if uploaded_file is None:
-    st.title("📡 Analisis ONT Offline >90 Hari, Performa OLT & Pelanggan Aktif per STO")
-    st.info(
-        "Silakan unggah berkas Excel (`Datek Project.xlsx`) melalui panel **Sidebar** di sebelah kiri untuk memulai analisis CRISP-DM."
-    )
+if not os.path.exists(sumber_data):
+    st.error("File `Datek Project.xlsx` tidak ditemukan di folder yang sama dengan `STI.py`.")
     st.stop()
 
-semua_sheet = get_sheet_names(uploaded_file)
+semua_sheet = get_sheet_names(sumber_data)
 default_idx = semua_sheet.index("AGST") if "AGST" in semua_sheet else 0
 sheet_utama = st.sidebar.selectbox("Sheet Basis Analisis", semua_sheet, index=default_idx)
 
@@ -150,7 +144,7 @@ c_tetap = c_maint + c_dep
 # ==============================================================================
 # PROSES PENGOLAHAN DATA (P2 - P9)
 # ==============================================================================
-mentah = muat_sheet(uploaded_file, sheet_utama)
+mentah = muat_sheet(sumber_data, sheet_utama)
 kotor = bersihkan(mentah)
 
 # P2.3 Uji Kualitas
@@ -712,7 +706,7 @@ with tab7:
     himpunan = {}
     for sh in [sheet_utama] + sheet_pembanding:
         try:
-            d2 = bersihkan(muat_sheet(uploaded_file, sh))
+            d2 = bersihkan(muat_sheet(sumber_data, sh))
             d2 = d2[d2["sn_valid"]].drop_duplicates("sn")
             g2 = d2[(d2["status"] == "Offline") & (d2["durasi_hari"] > ambang_hari)]
             himpunan[sh] = set(g2["sn"])
