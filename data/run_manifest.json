@@ -1,5 +1,5 @@
 {
-  "dijalankan_pada": "2026-12-13T13:24:37+00:00",
+  "dijalankan_pada": "2026-12-13T13:59:26+00:00",
   "snapshot_date": "2026-12-06",
   "berkas_masukan": "Datek Project.xlsx",
   "sheet_utama": "AGST",
@@ -8,7 +8,7 @@
     "JULI"
   ],
   "ambang_hari": 90,
-  "populasi_sn": 8322,
+  "populasi_sn": 8316,
   "ont_gt90": 784,
   "uji": [
     {

@@ -1,10 +1,10 @@
 snapshot_date,kpi,nilai
-2026-12-06,total_sn,8322.0
-2026-12-06,sn_aktif,4591.0
-2026-12-06,sn_offline,3731.0
+2026-12-06,total_sn,8316.0
+2026-12-06,sn_aktif,4587.0
+2026-12-06,sn_offline,3729.0
 2026-12-06,ont_gt90,784.0
-2026-12-06,pct_gt90_total,9.42
-2026-12-06,pct_gt90_offline,21.01
+2026-12-06,pct_gt90_total,9.43
+2026-12-06,pct_gt90_offline,21.02
 2026-12-06,jumlah_olt,109.0
 2026-12-06,olt_terdampak,85.0
 2026-12-06,jumlah_sto,60.0
