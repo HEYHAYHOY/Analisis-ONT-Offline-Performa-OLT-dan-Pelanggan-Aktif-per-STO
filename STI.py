@@ -276,6 +276,22 @@ with st.sidebar:
     if not sheets_terpilih:
         st.warning("Pilih minimal 1 sheet untuk menampilkan dashboard.")
         st.stop()
+
+    ambang_hari = st.number_input("Ambang Offline (Hari)", min_value=1, max_value=365, value=90, step=1)
+
+    st.divider()
+    st.subheader("Asumsi Biaya Dasar (Rp/ONT/Bln)")
+    c_maint = st.number_input("Pemeliharaan Jaringan (Tetap)", value=20_000, step=1_000)
+    c_lic = st.number_input("Lisensi & Monitoring NMS (Hemat)", value=5_000, step=1_000)
+    c_dep = st.number_input("Penyusutan Perangkat (Tetap)", value=30_000, step=1_000)
+    c_field = st.number_input("Operasional Lapangan (Hemat)", value=15_000, step=1_000)
+    c_traf = st.number_input("Trafik / Bandwidth (Sudah Nol)", value=45_000, step=1_000)
+
+    st.divider()
+    st.subheader("Asumsi Pemulihan Aset")
+    nilai_perangkat = st.number_input("Nilai Perangkat / Unit (Rp)", value=750_000, step=50_000)
+    biaya_tarik = st.number_input("Biaya / Kunjungan Tarik (Rp)", value=150_000, step=10_000)
+    unit_per_kunjungan = st.number_input("Unit / Kunjungan", min_value=1, value=3, step=1)
 # ==============================================================================
 # PENGOLAHAN DATA DASAR (POPULASI PENUH SEBELUM FILTER GLOBAL)
 # ==============================================================================
