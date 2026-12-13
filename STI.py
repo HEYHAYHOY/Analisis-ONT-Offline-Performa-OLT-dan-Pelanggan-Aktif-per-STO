@@ -28,11 +28,6 @@ YELLOW_BG = "#FFF2CC"  # Panel filter dan catatan
 POLA_SN = r"^[A-Z]{4}[0-9A-Z]{8}$"
 PREMIUM = {"HG6245N", "AN5261-GPON", "HG6145F1HGU"}
 STANDARD = {"HG6145D2", "HG6145E", "HG6145F", "HG6145F1", "HG3141F"}
-SNAPSHOT_DATE_MAP = {
-    "AGST": "2026-12-06",
-    "JULI": "2026-11-06",
-    "JUNI": "2026-10-06",
-}
 
 # CSS untuk tipografi, tinggi KPI seragam, kotak filter kuning muda, dan catatan kaki
 st.markdown(
