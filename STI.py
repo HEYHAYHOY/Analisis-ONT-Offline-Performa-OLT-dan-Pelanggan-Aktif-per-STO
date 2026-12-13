@@ -18,9 +18,10 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-# Sumber Data Google Drive (Pastikan akses: Anyone with the link -> Viewer)
-FILE_ID = "1TU5Th-Rif7xtCToO_qMV9V6ZJoFlzQq5"
-GDRIVE_URL = f"https://drive.google.com/uc?export=download&id={FILE_ID}"
+# Sumber Data Google Sheets
+# Boleh isi dengan URL lengkap Google Sheets ATAU cukup Spreadsheet ID-nya saja
+# Pastikan akses berbagi: Anyone with the link (Viewer)
+GSHEET_SOURCE = "1TU5Th-Rif7xtCToO_qMV9V6ZJoFlzQq5"
 
 # Palet 6 Warna Baku (Bagian 10.1)
 NAVY = "#1F4E79"       # Judul, header tabel, panel utama
@@ -33,6 +34,16 @@ YELLOW_BG = "#FFF2CC"  # Panel filter dan catatan
 POLA_SN = r"^[A-Z]{4}[0-9A-Z]{8}$"
 PREMIUM = {"HG6245N", "AN5261-GPON", "HG6145F1HGU"}
 STANDARD = {"HG6145D2", "HG6145E", "HG6145F", "HG6145F1", "HG3141F"}
+KOLOM_WAJIB = {
+    "DISTRICT",
+    "STO",
+    "NE Name",
+    "ONU Type",
+    "ONU Physical Address",
+    "ONU Online Status",
+    "ONU Last Offline Duration",
+    "ONU Last Off-line Cause",
+}
 
 # CSS untuk tipografi, tinggi KPI seragam, kotak filter kuning muda, dan catatan kaki
 st.markdown(
@@ -115,8 +126,15 @@ st.markdown(
 
 
 # ==============================================================================
-# FUNGSI BANTU, FORMAT INDONESIA, & PEMUAT GOOGLE DRIVE
+# FUNGSI BANTU, FORMAT INDONESIA, & KONEKSI GOOGLE SHEETS
 # ==============================================================================
+def ekstrak_gsheet_id(source: str) -> str:
+    """Ambil ID dari URL Google Sheets/Drive, atau kembalikan langsung jika sudah berupa ID."""
+    source = source.strip()
+    m = re.search(r"/d/([a-zA-Z0-9-_]+)", source)
+    return m.group(1) if m else source
+
+
 def parse_durasi(nilai):
     if not isinstance(nilai, str):
         return np.nan
@@ -192,29 +210,48 @@ def render_kpi(col, value, label, sub="", accent=""):
 
 
 @st.cache_data(ttl=60)
-def ambil_excel_gdrive(url):
-    resp = requests.get(url, timeout=30)
-    resp.raise_for_status()
-    # Pastikan file yang diterima benar-benar berkas .xlsx (header ZIP 'PK'), bukan halaman HTML login
-    if not resp.content.startswith(b"PK"):
-        raise ValueError(
-            "File tidak terbaca sebagai Excel (.xlsx). Pastikan akses Google Drive sudah diatur ke 'Anyone with the link (Viewer)'."
-        )
-    return resp.content
+def ambil_workbook_gsheet(gsheet_id: str) -> bytes:
+    """
+    Unduh seluruh tab Google Sheets sebagai workbook Excel (.xlsx) agar daftar
+    nama sheet selalu dinamis. Otomatis fallback ke Drive download jika file
+    masih berupa .xlsx unggahan.
+    """
+    urls = [
+        f"https://docs.google.com/spreadsheets/d/{gsheet_id}/export?format=xlsx",
+        f"https://drive.google.com/uc?export=download&id={gsheet_id}",
+    ]
+    last_err = None
+    for url in urls:
+        try:
+            resp = requests.get(url, timeout=30)
+            if resp.status_code == 200 and resp.content.startswith(b"PK"):
+                return resp.content
+        except Exception as e:
+            last_err = e
+
+    raise ValueError(
+        "Gagal mengunduh Google Sheets sebagai workbook. Pastikan ID/URL benar dan "
+        "akses berbagi sudah diatur ke 'Anyone with the link (Viewer)'."
+        + (f" Detail: {last_err}" if last_err else "")
+    )
 
 
 @st.cache_data(ttl=60)
-def get_sheet_names(file_bytes):
+def get_sheet_names(file_bytes: bytes) -> list[str]:
     return pd.ExcelFile(io.BytesIO(file_bytes), engine="openpyxl").sheet_names
 
 
 @st.cache_data(ttl=60)
-def muat_sheet(file_bytes, sheet):
+def muat_sheet(file_bytes: bytes, sheet: str) -> pd.DataFrame:
     df = pd.read_excel(io.BytesIO(file_bytes), sheet_name=sheet, dtype=str, engine="openpyxl")
     return df.loc[:, [c for c in df.columns if not str(c).startswith("Unnamed")]]
 
 
-def bersihkan(df):
+def bersihkan(df: pd.DataFrame) -> pd.DataFrame:
+    kurang = KOLOM_WAJIB - set(df.columns)
+    if kurang:
+        raise KeyError(f"Kolom wajib tidak ditemukan pada sheet ini: {', '.join(sorted(kurang))}")
+
     d = df.copy()
     d["sn"] = d["ONU Physical Address"].astype(str).str.strip().str.upper()
     d["sn_valid"] = d["sn"].str.match(POLA_SN)
@@ -234,18 +271,20 @@ def bersihkan(df):
 
 
 # ==============================================================================
-# MUAT SUMBER DATA OTOMATIS DARI GOOGLE DRIVE
+# MUAT SUMBER DATA OTOMATIS DARI GOOGLE SHEETS
 # ==============================================================================
+gsheet_id = ekstrak_gsheet_id(GSHEET_SOURCE)
+
 with st.sidebar:
-    if st.button("🔄 Refresh Data Terbaru", use_container_width=True):
+    if st.button("🔄 Refresh Data dari Google Sheets", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
 
 try:
-    sumber_data = ambil_excel_gdrive(GDRIVE_URL)
+    sumber_data = ambil_workbook_gsheet(gsheet_id)
     semua_sheet = get_sheet_names(sumber_data)
 except Exception as e:
-    st.error(f"Gagal mengambil data dari Google Drive: {e}")
+    st.error(f"Gagal mengambil data dari Google Sheets: {e}")
     st.stop()
 
 # ==============================================================================
@@ -255,8 +294,15 @@ with st.sidebar:
     st.header("⚙️ Parameter Model (P0)")
 
     if not semua_sheet:
-        st.error("File Excel tidak memiliki sheet yang dapat dibaca.")
+        st.error("Google Sheets tidak memiliki tab/sheet yang dapat dibaca.")
         st.stop()
+
+    # Sinkronkan pilihan sheet jika ada tab baru/dihapus/diubah namanya di Google Sheets
+    if "f_sheets" not in st.session_state:
+        st.session_state.f_sheets = [semua_sheet[-1]]
+    else:
+        valid_sel = [s for s in st.session_state.f_sheets if s in semua_sheet]
+        st.session_state.f_sheets = valid_sel if valid_sel else [semua_sheet[-1]]
 
     pilih_semua = st.checkbox("Gunakan semua sheet otomatis", value=False)
 
@@ -264,12 +310,10 @@ with st.sidebar:
         sheets_terpilih = semua_sheet
         st.caption(f"Sheet aktif ({len(sheets_terpilih)}): {', '.join(sheets_terpilih)}")
     else:
-        # Otomatis memilih sheet terakhir (terbaru) tanpa hardcode nama bulan
-        default_sheets = [semua_sheet[-1]]
         sheets_terpilih = st.multiselect(
             "Pilih Sheet",
             options=semua_sheet,
-            default=default_sheets,
+            key="f_sheets",
             placeholder="Pilih minimal 1 sheet",
         )
 
@@ -292,16 +336,34 @@ with st.sidebar:
     nilai_perangkat = st.number_input("Nilai Perangkat / Unit (Rp)", value=750_000, step=50_000)
     biaya_tarik = st.number_input("Biaya / Kunjungan Tarik (Rp)", value=150_000, step=10_000)
     unit_per_kunjungan = st.number_input("Unit / Kunjungan", min_value=1, value=3, step=1)
+
+# Turunan parameter biaya (WAJIB didefinisikan sebelum tab biaya & rincian)
+c_relevan = c_maint + c_lic + c_dep + c_field
+c_dapat_dasar = c_lic + c_field
+c_tetap = c_maint + c_dep
+
 # ==============================================================================
 # PENGOLAHAN DATA DASAR (POPULASI PENUH SEBELUM FILTER GLOBAL)
 # ==============================================================================
 daftar_bersih = []
+sheet_dilewati = []
 for sh in sheets_terpilih:
     df_mentah_sh = muat_sheet(sumber_data, sh)
-    df_kotor_sh = bersihkan(df_mentah_sh)
+    try:
+        df_kotor_sh = bersihkan(df_mentah_sh)
+    except KeyError as err:
+        sheet_dilewati.append(f"{sh} ({err})")
+        continue
     df_bersih_sh = df_kotor_sh[df_kotor_sh["sn_valid"]].drop_duplicates("sn").copy()
     df_bersih_sh["sheet"] = sh
     daftar_bersih.append(df_bersih_sh)
+
+if sheet_dilewati:
+    st.warning("Beberapa sheet dilewati karena format kolom tidak sesuai data NMS: " + " | ".join(sheet_dilewati))
+
+if not daftar_bersih:
+    st.error("Tidak ada sheet valid yang dapat diproses. Pilih sheet yang berisi data NMS GPON.")
+    st.stop()
 
 bersih_all = pd.concat(daftar_bersih, ignore_index=True)
 off_all = bersih_all[bersih_all["status"] == "Offline"].copy()
@@ -337,7 +399,6 @@ olt_all["menyimpang"] = np.select(
     ["Di atas UCL", "Di bawah LCL"],
     default="Dalam kendali",
 )
-# Calculated field Bagian 3.1
 olt_all["kelas_performa"] = np.select(
     [olt_all["pct_offline"] > 60, olt_all["pct_offline"] > 45],
     ["Kritis", "Waspada"],
@@ -345,7 +406,7 @@ olt_all["kelas_performa"] = np.select(
 )
 olt_all = olt_all.reset_index()
 
-# Hitung STO & Prioritas di level populasi (konsisten dengan KPI 20 STO prioritas tinggi)
+# Hitung STO & Prioritas di level populasi
 sto_all = bersih_all.groupby("STO").agg(
     district=("district", "first"),
     total_sn=("sn", "size"),
@@ -354,8 +415,8 @@ sto_all = bersih_all.groupby("STO").agg(
 sto_all["offline"] = sto_all["total_sn"] - sto_all["aktif"]
 sto_all["pct_aktif"] = sto_all["aktif"] / sto_all["total_sn"] * 100
 sto_all["gt90"] = G_all.groupby("STO").size().reindex(sto_all.index).fillna(0).astype(int)
-med_aktif_all = sto_all["pct_aktif"].median()
-med_gt90_all = sto_all["gt90"].median()
+med_aktif_all = sto_all["pct_aktif"].median() if len(sto_all) else 0.0
+med_gt90_all = sto_all["gt90"].median() if len(sto_all) else 0.0
 sto_all["prioritas"] = np.select(
     [(sto_all["pct_aktif"] < med_aktif_all) & (sto_all["gt90"] > med_gt90_all), (sto_all["gt90"] > med_gt90_all)],
     ["Tinggi", "Sedang"],
@@ -369,12 +430,19 @@ sto_all = sto_all.reset_index()
 # ==============================================================================
 all_districts = sorted(bersih_all["district"].dropna().unique().tolist())
 all_penyebab = ["Power off", "Link loss", "Tidak tercatat"]
-max_dur_data = int(np.ceil(off_all["durasi_hari"].max())) if len(off_all) else 250
+max_dur_data = (
+    int(np.ceil(off_all["durasi_hari"].max()))
+    if len(off_all) and off_all["durasi_hari"].notna().any()
+    else 250
+)
 slider_max = max(250, max_dur_data)
 
-# Inisialisasi Session State untuk tombol Setel Ulang
+# Inisialisasi & sanitasi Session State (aman saat ganti sheet)
 if "f_district" not in st.session_state:
     st.session_state.f_district = []
+else:
+    st.session_state.f_district = [d for d in st.session_state.f_district if d in all_districts]
+
 if "f_sto" not in st.session_state:
     st.session_state.f_sto = []
 if "f_olt" not in st.session_state:
@@ -389,6 +457,11 @@ if "f_dur_min" not in st.session_state:
     st.session_state.f_dur_min = 0
 if "f_dur_max" not in st.session_state:
     st.session_state.f_dur_max = slider_max
+
+# Clamp batas durasi agar tidak error bila slider_max berubah saat ganti sheet
+st.session_state.f_dur_min = min(max(0, st.session_state.f_dur_min), slider_max)
+st.session_state.f_dur_max = min(max(st.session_state.f_dur_min, st.session_state.f_dur_max), slider_max)
+st.session_state.f_durasi = (st.session_state.f_dur_min, st.session_state.f_dur_max)
 
 
 def sync_durasi_dari_slider():
@@ -416,10 +489,13 @@ def reset_global_filters():
     st.session_state.f_dur_min = 0
     st.session_state.f_dur_max = slider_max
 
+
 # Header Utama Aplikasi
+sheet_aktif_lbl = ", ".join(sheets_terpilih)
 st.markdown(
     f'<div class="page-title">📡 Dashboard Analisis Jaringan Akses GPON</div>'
-    f'<div class="page-subtitle">Analisis ONT Offline >{ambang_hari} Hari, Performa OLT, dan Pelanggan Aktif per STO untuk Penghematan Biaya Operasional</div>',
+    f'<div class="page-subtitle">Sheet aktif: <b>{sheet_aktif_lbl}</b> &bull; '
+    f'Analisis ONT Offline >{ambang_hari} Hari, Performa OLT, dan Pelanggan Aktif per STO untuk Penghematan Biaya Operasional</div>',
     unsafe_allow_html=True,
 )
 
@@ -429,7 +505,7 @@ with st.container(border=True):
 
     with fc1:
         sel_district = st.multiselect(
-            "District", options=all_districts, key="f_district", placeholder="Semua (6)"
+            "District", options=all_districts, key="f_district", placeholder=f"Semua ({len(all_districts)})"
         )
 
     # Saling mengunci: STO berdasarkan District terpilih
@@ -568,8 +644,6 @@ OFF_LOC = int((bersih_f["status"] == "Offline").sum())
 N = len(G_f)
 OLT_IMPACTED = G_f["NE Name"].nunique()
 STO_IMPACTED = G_f["STO"].nunique()
-OLT_SCOPE = bersih_f["NE Name"].nunique()
-STO_SCOPE = bersih_f["STO"].nunique()
 
 # ==============================================================================
 # NAVIGASI 5 HALAMAN (Bagian 2 Kerangka)
@@ -594,7 +668,6 @@ with tab1:
         unsafe_allow_html=True,
     )
 
-    # 6 KPI Card (Bagian 4.1 & 9.1 aturan pecahan saat filter aktif)
     k1, k2, k3, k4, k5, k6 = st.columns(6)
     val_kpi1 = f"{fmt_int(N)} / {fmt_int(BASE_N)}" if is_filtered else fmt_int(N)
     pct_tot = (N / TOT * 100) if TOT else 0.0
@@ -610,7 +683,6 @@ with tab1:
 
     st.markdown("<div style='height:16px;'></div>", unsafe_allow_html=True)
 
-    # Baris 2: Sebaran Durasi Offline & Konsentrasi Pareto (Bagian 4.2 & 4.3)
     c1a, c1b = st.columns(2)
 
     with c1a:
@@ -624,7 +696,7 @@ with tab1:
                 {
                     "Rentang": lab,
                     "Jumlah SN": cnt,
-                    "Status": "Kandidat pembersihan (>90 hari)" if is_cand else "Dipertahankan (bukan kandidat)",
+                    "Status": f"Kandidat pembersihan (>{ambang_hari} hari)" if is_cand else "Dipertahankan (bukan kandidat)",
                 }
             )
         df_dur = pd.DataFrame(rows_dur)
@@ -638,11 +710,10 @@ with tab1:
             text="Jumlah SN",
             color_discrete_map={
                 "Dipertahankan (bukan kandidat)": RED,
-                "Kandidat pembersihan (>90 hari)": BLUE,
+                f"Kandidat pembersihan (>{ambang_hari} hari)": BLUE,
             },
             title="Sebaran Durasi Offline (6 Rentang)",
         )
-        # Garis pemisah putus-putus di batas 90 hari (antara index 2 dan 3)
         fig_dur.add_hline(
             y=2.5,
             line_dash="dash",
@@ -700,7 +771,6 @@ with tab1:
         )
         st.plotly_chart(fig_pareto, use_container_width=True)
 
-    # Baris 3: Komposisi Populasi (Bagian 4)
     off_le_ambang = max(0, OFF_LOC - N)
     df_komp = pd.DataFrame(
         [
@@ -736,7 +806,6 @@ with tab1:
     )
     st.plotly_chart(fig_komp, use_container_width=True)
 
-    # Catatan Batasan Wajib Halaman 1 (Bagian 13)
     st.markdown(
         '<div class="footnote">📌 <b>Catatan Batasan:</b> Durasi dihitung saat query, bukan dilacak harian. '
         'Mayoritas ONT offline (&lt;7 hari) merupakan gangguan baru dan tidak boleh ikut dibersihkan.</div>',
@@ -753,7 +822,6 @@ with tab2:
         unsafe_allow_html=True,
     )
 
-    # Filter Tambahan Khusus Halaman 2 (Bagian 5)
     f2a, f2b = st.columns([1.2, 1.8])
     with f2a:
         sel_kelas = st.multiselect(
@@ -761,7 +829,7 @@ with tab2:
             options=["Kritis", "Waspada", "Normal"],
             default=["Kritis", "Waspada", "Normal"],
         )
-    max_sn_olt = int(olt_all["total_sn"].max()) if len(olt_all) else 500
+    max_sn_olt = max(1, int(olt_all["total_sn"].max())) if len(olt_all) else 500
     with f2b:
         sel_sn_range = st.slider(
             "Rentang Jumlah SN per OLT", min_value=0, max_value=max_sn_olt, value=(0, max_sn_olt)
@@ -773,7 +841,6 @@ with tab2:
         & (olt_f["total_sn"] <= sel_sn_range[1])
     ].copy()
 
-    # Hitung Indeks Gini untuk OLT tampil
     vals_g = olt_p2["gt90"].sort_values().values
     if vals_g.sum() > 0:
         n_o = len(vals_g)
@@ -785,7 +852,6 @@ with tab2:
     n_lcl = int((olt_p2["menyimpang"] == "Di bawah LCL").sum())
     n_ctrl = int((olt_p2["menyimpang"] == "Dalam kendali").sum())
 
-    # 4 KPI Card Halaman 2 (Bagian 5)
     o1, o2, o3, o4 = st.columns(4)
     render_kpi(o1, fmt_int(n_ucl), "Di atas UCL", "Menyimpang buruk (perlu tindakan)", "red")
     render_kpi(o2, fmt_int(n_lcl), "Di bawah LCL", "Kinerja jauh lebih baik", "green")
@@ -794,7 +860,6 @@ with tab2:
 
     st.markdown("<div style='height:16px;'></div>", unsafe_allow_html=True)
 
-    # Panel Utama: P-Chart + Bubble Sebaran (Bagian 5.1 & 5.3)
     col_o1, col_o2 = st.columns(2)
 
     with col_o1:
@@ -865,7 +930,6 @@ with tab2:
         fig_bubble.update_layout(legend=dict(orientation="h", y=-0.22, title=""), margin=dict(t=45, b=50))
         st.plotly_chart(fig_bubble, use_container_width=True)
 
-    # Tabel Peringkat OLT dengan Pewarnaan Bersyarat (Bagian 5.2)
     st.markdown(f'<div class="panel-title">Tabel Peringkat OLT (Diurutkan menurut Jumlah ONT >{ambang_hari} Hari)</div>', unsafe_allow_html=True)
     olt_tbl = olt_p2.sort_values(["gt90", "pct_gt90"], ascending=[False, False])[
         ["NE Name", "total_sn", "pct_offline", "gt90", "pct_gt90", "skor_masalah", "menyimpang"]
@@ -931,7 +995,6 @@ with tab3:
         unsafe_allow_html=True,
     )
 
-    # Filter Tambahan Khusus Halaman 3 (Bagian 6)
     f3a, f3b = st.columns([1.2, 1.8])
     with f3a:
         sel_prio = st.multiselect(
@@ -939,7 +1002,7 @@ with tab3:
             options=["Tinggi", "Sedang", "Normal"],
             default=["Tinggi", "Sedang", "Normal"],
         )
-    max_aktif_sto = int(sto_all["aktif"].max()) if len(sto_all) else 600
+    max_aktif_sto = max(1, int(sto_all["aktif"].max())) if len(sto_all) else 600
     with f3b:
         sel_aktif_range = st.slider(
             "Rentang Pelanggan Aktif per STO", min_value=0, max_value=max_aktif_sto, value=(0, max_aktif_sto)
@@ -957,7 +1020,6 @@ with tab3:
     n_prio_tinggi = int((sto_p3["prioritas"] == "Tinggi").sum())
     n_dist_p3 = sto_p3["district"].nunique()
 
-    # 4 KPI Card Halaman 3 (Bagian 6)
     s1, s2, s3, s4 = st.columns(4)
     val_aktif = f"{fmt_int(tot_aktif_p3)} / {fmt_int(BASE_AKTIF)}" if (is_filtered or len(sel_prio) < 3) else fmt_int(tot_aktif_p3)
     render_kpi(s1, val_aktif, "Pelanggan aktif", "SN berstatus On-line", "green")
@@ -967,7 +1029,6 @@ with tab3:
 
     st.markdown("<div style='height:16px;'></div>", unsafe_allow_html=True)
 
-    # Panel Wilayah (Diagram Batang 6 District sesuai peringatan Batasan Peta Bagian 6.1) + Top 20 STO
     col_w1, col_w2 = st.columns(2)
 
     with col_w1:
@@ -990,7 +1051,7 @@ with tab3:
             color_continuous_scale=[RED, "#F1C40F", GREEN],
             range_color=[35, 75],
             hover_data={"total_sn": True, "aktif": True, "gt90": True},
-            title="Persentase Pelanggan Aktif per District (6 Wilayah)",
+            title=f"Persentase Pelanggan Aktif per District ({len(dist_agg)} Wilayah)",
             labels={"pct_aktif": "% Aktif", "district": ""},
         )
         fig_wil.add_vline(
@@ -1021,7 +1082,6 @@ with tab3:
         fig_sto20.update_layout(height=460, legend=dict(orientation="h", y=-0.18, title=""), margin=dict(t=45, r=35))
         st.plotly_chart(fig_sto20, use_container_width=True)
 
-    # Tabel 60 STO (Urutan default: Pelanggan Aktif Terbanyak - Bagian 6.2)
     st.markdown('<div class="panel-title">Tabel Pemantauan STO (Urutan Default: Pelanggan Aktif Terbanyak)</div>', unsafe_allow_html=True)
     sto_tbl = sto_p3.sort_values("aktif", ascending=False)[
         ["STO", "total_sn", "aktif", "pct_aktif", "gt90", "prioritas"]
@@ -1070,12 +1130,11 @@ with tab3:
                 "Pelanggan Aktif",
                 format="%d",
                 min_value=0,
-                max_value=max(1, int(sto_all["aktif"].max())),
+                max_value=max(1, int(sto_all["aktif"].max())) if len(sto_all) else 1,
             )
         },
     )
 
-    # Catatan Tafsir Wajib Halaman 3 (Bagian 6.3 & 13)
     st.markdown(
         '<div class="footnote">📌 <b>Catatan Wajib:</b> Pelanggan aktif adalah SN berstatus On-line saat data diambil, bukan status berlangganan. '
         'Diagram batang wilayah digunakan menggantikan peta titik karena data NMS tidak memuat poligon batas district.</div>',
@@ -1092,7 +1151,6 @@ with tab4:
         unsafe_allow_html=True,
     )
 
-    # Pemilih Skenario (Bagian 7.2)
     sc1, sc2 = st.columns(2)
     skenario_map = {
         "Konservatif (lisensi saja)": c_lic,
@@ -1107,7 +1165,6 @@ with tab4:
     c_aktif_ont = skenario_map[sken_biaya]
     rate_aktif = float(sken_tarik_lbl.replace("%", "")) / 100.0
 
-    # Perhitungan sesuai skenario aktif & filter global
     hemat_bln = N * c_aktif_ont
     hemat_thn = hemat_bln * 12
     n_power = int((G_f["penyebab"] == "Power off").sum())
@@ -1118,7 +1175,6 @@ with tab4:
     total_y1 = hemat_thn + aset_net
     porsi_hemat = (c_aktif_ont / c_relevan * 100) if c_relevan else 0
 
-    # 4 KPI Card Halaman 4 (Bagian 7)
     e1, e2, e3, e4 = st.columns(4)
     render_kpi(e1, rupiah_jt(hemat_bln), "Hemat per bulan", f"{rupiah(hemat_bln)} ({persen(porsi_hemat, 2)})", "green")
     render_kpi(e2, rupiah_jt(hemat_thn), "Hemat per tahun", f"{rupiah(hemat_thn)} (berulang)", "green")
@@ -1127,7 +1183,6 @@ with tab4:
 
     st.markdown("<div style='height:16px;'></div>", unsafe_allow_html=True)
 
-    # Baris 2: Waterfall Komponen Biaya (Bagian 7.1) & Rincian Pemulihan Aset (Bagian 7.3)
     col_e1, col_e2 = st.columns([1.3, 1])
 
     with col_e1:
@@ -1183,7 +1238,6 @@ with tab4:
 
     st.divider()
 
-    # Baris 3: Sensitivitas Tarif & Sensitivitas Penarikan berdampingan (Bagian 7.2)
     col_s1, col_s2 = st.columns(2)
 
     with col_s1:
@@ -1266,7 +1320,6 @@ with tab4:
         fig_sa.update_layout(height=230, showlegend=False, margin=dict(t=10, b=25, r=60))
         st.plotly_chart(fig_sa, use_container_width=True)
 
-    # Catatan Batasan Wajib Halaman 4 (Bagian 7.3 & 13)
     st.markdown(
         '<div class="footnote">📌 <b>Catatan Wajib:</b> (1) Tarif biaya adalah asumsi; gunakan rentang pada tabel sensitivitas. '
         '(2) Nilai pemulihan aset <b>bukan kas masuk</b>, melainkan penggantian perangkat yang tidak perlu dibeli lagi. '
@@ -1284,7 +1337,6 @@ with tab5:
         unsafe_allow_html=True,
     )
 
-    # Kotak Cari SN & Unduh CSV
     cs1, cs2 = st.columns([2.2, 1])
     with cs1:
         cari_sn = st.text_input("🔍 Cari SN (Serial Number)", placeholder="Ketik sebagian atau seluruh SN, mis. ALCLB3...")
@@ -1296,7 +1348,6 @@ with tab5:
     tarik_p5 = int((G_p5["bisa_ditarik"] == "Ya").sum())
     hemat_p5 = n_p5 * c_dapat_dasar
 
-    # Persiapkan DataFrame Ekspor
     df_rincian = G_p5.sort_values("durasi_hari", ascending=False)[
         ["sn", "district", "STO", "NE Name", "ONU Type", "paket", "penyebab", "durasi_hari", "bisa_ditarik"]
     ].rename(
@@ -1323,7 +1374,6 @@ with tab5:
             use_container_width=True,
         )
 
-    # 3 KPI Card Halaman 5 (Bagian 8)
     r1, r2, r3 = st.columns(3)
     val_baris = f"{fmt_int(n_p5)} / {fmt_int(BASE_N)}" if (is_filtered or cari_sn.strip()) else fmt_int(n_p5)
     render_kpi(r1, val_baris, "Baris tampil", "Perangkat kandidat tindak lanjut", "gray")
@@ -1332,7 +1382,6 @@ with tab5:
 
     st.markdown("<div style='height:14px;'></div>", unsafe_allow_html=True)
 
-    # Tabel Rincian 9 Kolom (Bagian 8.1)
     st.dataframe(
         df_rincian.style
         .map(
@@ -1345,7 +1394,6 @@ with tab5:
         height=460,
     )
 
-    # Catatan Batasan Wajib Halaman 5 (Bagian 8.1 & 13)
     st.markdown(
         '<div class="footnote">📌 <b>Catatan Wajib:</b> Tabel ini tidak memuat nama pelanggan. '
         'Data pelanggan tidak tersedia di NMS dan tidak diperlukan untuk penelusuran teknis maupun penarikan perangkat lapangan.</div>',
