@@ -1,0 +1,72 @@
+{
+  "dijalankan_pada": "2026-12-13T13:24:37+00:00",
+  "snapshot_date": "2026-12-06",
+  "berkas_masukan": "Datek Project.xlsx",
+  "sheet_utama": "AGST",
+  "sheet_pembanding": [
+    "JUNI",
+    "JULI"
+  ],
+  "ambang_hari": 90,
+  "populasi_sn": 8322,
+  "ont_gt90": 784,
+  "uji": [
+    {
+      "kode": "U1",
+      "nama": "Stabilitas himpunan antar periode",
+      "status": "LULUS",
+      "detail": "784 SN"
+    },
+    {
+      "kode": "U2",
+      "nama": "Tidak ada SN tepat di ambang",
+      "status": "LULUS",
+      "detail": "0 SN"
+    },
+    {
+      "kode": "U3",
+      "nama": "Kelengkapan durasi >= 95%",
+      "status": "LULUS",
+      "detail": "98.82%"
+    },
+    {
+      "kode": "U4",
+      "nama": "Porsi hemat 5%-40%",
+      "status": "LULUS",
+      "detail": "28.57%"
+    },
+    {
+      "kode": "U5",
+      "nama": "Hemat + tetap = relevan",
+      "status": "LULUS",
+      "detail": "selisih 0"
+    },
+    {
+      "kode": "U6",
+      "nama": "Unit tarik <= Power off",
+      "status": "LULUS",
+      "detail": "357 <= 595"
+    }
+  ],
+  "semua_uji_lulus": true,
+  "parameter_biaya": {
+    "C_MAINT": 20000,
+    "C_LIC": 5000,
+    "C_DEP": 30000,
+    "C_FIELD": 15000,
+    "C_TRAF": 45000,
+    "C_RELEVAN": 70000,
+    "C_DAPAT": 20000,
+    "C_TETAP": 50000,
+    "NILAI_PERANGKAT": 750000,
+    "BIAYA_TARIK": 150000,
+    "UNIT_PER_KUNJUNGAN": 3,
+    "SUKSES_TARIK": 0.6
+  },
+  "ringkasan": {
+    "hemat_bulan": 15680000,
+    "hemat_tahun": 188160000,
+    "aset_bersih": 249900000,
+    "total_manfaat_y1": 438060000
+  }
+}
