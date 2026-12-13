@@ -197,7 +197,7 @@ def muat_sheet(file_path, sheet):
     return df.loc[:, [c for c in df.columns if not str(c).startswith("Unnamed")]]
 
 
-def bersihkan(df, snapshot_date):
+def bersihkan(df):
     d = df.copy()
     d["sn"] = d["ONU Physical Address"].astype(str).str.strip().str.upper()
     d["sn_valid"] = d["sn"].str.match(POLA_SN)
@@ -213,7 +213,6 @@ def bersihkan(df, snapshot_date):
     )
     d["paket"] = d["ONU Type"].map(klasifikasi_paket)
     d["bisa_ditarik"] = np.where(d["penyebab"] == "Power off", "Ya", "Tidak")
-    d["snapshot_date"] = snapshot_date
     return d
 
 
@@ -226,7 +225,6 @@ if not os.path.exists(sumber_data):
     st.stop()
 
 semua_sheet = get_sheet_names(sumber_data)
-default_sheet_idx = semua_sheet.index("AGST") if "AGST" in semua_sheet else 0
 
 # ==============================================================================
 # SIDEBAR: PARAMETER ASUMSI BIAYA & AMBANG (Opsional / Advanced)
@@ -235,13 +233,13 @@ with st.sidebar:
     st.header("⚙️ Parameter Model (P0)")
     default_sheets = ["AGST"] if "AGST" in semua_sheet else ([semua_sheet[0]] if semua_sheet else [])
     sheets_terpilih = st.multiselect(
-        "Sheet Snapshot",
+        "Pilih Sheet",
         options=semua_sheet,
         default=default_sheets,
         placeholder="Pilih minimal 1 sheet",
     )
     if not sheets_terpilih:
-        st.warning("Pilih minimal 1 sheet snapshot untuk menampilkan dashboard.")
+        st.warning("Pilih minimal 1 sheet untuk menampilkan dashboard.")
         st.stop()
 
     ambang_hari = st.number_input("Ambang Offline (Hari)", min_value=1, max_value=365, value=90, step=1)
@@ -264,21 +262,13 @@ c_relevan = c_maint + c_lic + c_dep + c_field
 c_dapat_dasar = c_lic + c_field
 c_tetap = c_maint + c_dep
 
-if len(sheets_terpilih) == 1:
-    snapshot_str = SNAPSHOT_DATE_MAP.get(sheets_terpilih[0], sheets_terpilih[0])
-    snapshot_label = "6 Des 2026" if snapshot_str == "2026-12-06" else snapshot_str
-else:
-    snapshot_str = "_".join(sheets_terpilih)
-    snapshot_label = f"Gabungan ({', '.join(sheets_terpilih)})"
-
 # ==============================================================================
 # PENGOLAHAN DATA DASAR (POPULASI PENUH SEBELUM FILTER GLOBAL)
 # ==============================================================================
 daftar_bersih = []
 for sh in sheets_terpilih:
     df_mentah_sh = muat_sheet(sumber_data, sh)
-    snap_sh = SNAPSHOT_DATE_MAP.get(sh, sh)
-    df_kotor_sh = bersihkan(df_mentah_sh, snap_sh)
+    df_kotor_sh = bersihkan(df_mentah_sh)
     df_bersih_sh = df_kotor_sh[df_kotor_sh["sn_valid"]].drop_duplicates("sn").copy()
     df_bersih_sh["sheet"] = sh
     daftar_bersih.append(df_bersih_sh)
@@ -395,10 +385,10 @@ def reset_global_filters():
     st.session_state.f_durasi = (0, slider_max)
     st.session_state.f_dur_min = 0
     st.session_state.f_dur_max = slider_max
-    
+
 # Header Utama Aplikasi
 st.markdown(
-    f'<div class="page-title">📡 Dashboard Analisis Jaringan Akses GPON | Snapshot {snapshot_label}</div>'
+    f'<div class="page-title">📡 Dashboard Analisis Jaringan Akses GPON</div>'
     f'<div class="page-subtitle">Analisis ONT Offline >{ambang_hari} Hari, Performa OLT, dan Pelanggan Aktif per STO untuk Penghematan Biaya Operasional</div>',
     unsafe_allow_html=True,
 )
@@ -570,7 +560,7 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs(
 with tab1:
     st.markdown(
         f'<div class="panel-title" style="color:{NAVY}; font-size:18px;">'
-        f'Ringkasan ONT Offline >{ambang_hari} Hari | Snapshot {snapshot_label}</div>',
+        f'Ringkasan ONT Offline >{ambang_hari} Hari</div>',
         unsafe_allow_html=True,
     )
 
@@ -718,9 +708,8 @@ with tab1:
 
     # Catatan Batasan Wajib Halaman 1 (Bagian 13)
     st.markdown(
-        f'<div class="footnote">📌 <b>Catatan Batasan:</b> Durasi dihitung saat query, bukan dilacak harian. '
-        f'Data adalah snapshot {snapshot_label}, bukan riwayat {ambang_hari} hari. '
-        f'Mayoritas ONT offline (&lt;7 hari) merupakan gangguan baru dan tidak boleh ikut dibersihkan.</div>',
+        '<div class="footnote">📌 <b>Catatan Batasan:</b> Durasi dihitung saat query, bukan dilacak harian. '
+        'Mayoritas ONT offline (&lt;7 hari) merupakan gangguan baru dan tidak boleh ikut dibersihkan.</div>',
         unsafe_allow_html=True,
     )
 
@@ -1058,7 +1047,7 @@ with tab3:
 
     # Catatan Tafsir Wajib Halaman 3 (Bagian 6.3 & 13)
     st.markdown(
-        '<div class="footnote">📌 <b>Catatan Wajib:</b> Pelanggan aktif adalah SN berstatus On-line saat snapshot, bukan status berlangganan. '
+        '<div class="footnote">📌 <b>Catatan Wajib:</b> Pelanggan aktif adalah SN berstatus On-line saat data diambil, bukan status berlangganan. '
         'Diagram batang wilayah digunakan menggantikan peta titik karena data NMS tidak memuat poligon batas district.</div>',
         unsafe_allow_html=True,
     )
@@ -1277,9 +1266,9 @@ with tab5:
     tarik_p5 = int((G_p5["bisa_ditarik"] == "Ya").sum())
     hemat_p5 = n_p5 * c_dapat_dasar
 
-    # Persiapkan DataFrame Ekspor (termasuk snapshot_date sesuai Bagian 3)
+    # Persiapkan DataFrame Ekspor
     df_rincian = G_p5.sort_values("durasi_hari", ascending=False)[
-        ["sn", "district", "STO", "NE Name", "ONU Type", "paket", "penyebab", "durasi_hari", "bisa_ditarik", "snapshot_date"]
+        ["sn", "district", "STO", "NE Name", "ONU Type", "paket", "penyebab", "durasi_hari", "bisa_ditarik"]
     ].rename(
         columns={
             "sn": "SN",
@@ -1291,7 +1280,6 @@ with tab5:
             "penyebab": "Penyebab",
             "durasi_hari": "Durasi (hari)",
             "bisa_ditarik": "Dapat Ditarik",
-            "snapshot_date": "Snapshot",
         }
     )
 
@@ -1300,7 +1288,7 @@ with tab5:
         st.download_button(
             "⬇️ Unduh Daftar Kerja Lapangan (CSV)",
             data=df_rincian.round(1).to_csv(index=False).encode("utf-8"),
-            file_name=f"rincian_ont_gt{ambang_hari}_{snapshot_str}.csv",
+            file_name=f"rincian_ont_gt{ambang_hari}.csv",
             mime="text/csv",
             use_container_width=True,
         )
@@ -1315,9 +1303,8 @@ with tab5:
     st.markdown("<div style='height:14px;'></div>", unsafe_allow_html=True)
 
     # Tabel Rincian 9 Kolom (Bagian 8.1)
-    tampil_rincian = df_rincian.drop(columns=["Snapshot"]).copy()
     st.dataframe(
-        tampil_rincian.style
+        df_rincian.style
         .map(
             lambda v: f"background-color:#D4EFDF; color:{GREEN}; font-weight:600;" if v == "Ya" else "",
             subset=["Dapat Ditarik"],
