@@ -1,10 +1,11 @@
-import os
+import io
 import re
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
+import requests
 import streamlit as st
 
 # ==============================================================================
@@ -16,6 +17,10 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="collapsed",
 )
+
+# Sumber Data Google Drive (Pastikan akses: Anyone with the link -> Viewer)
+FILE_ID = "1TU5Th-Rif7xtCToO_qMV9V6ZJoFlzQq5"
+GDRIVE_URL = f"https://drive.google.com/uc?export=download&id={FILE_ID}"
 
 # Palet 6 Warna Baku (Bagian 10.1)
 NAVY = "#1F4E79"       # Judul, header tabel, panel utama
@@ -110,14 +115,14 @@ st.markdown(
 
 
 # ==============================================================================
-# FUNGSI BANTU & FORMAT INDONESIA (Bagian 10.2)
+# FUNGSI BANTU, FORMAT INDONESIA, & PEMUAT GOOGLE DRIVE
 # ==============================================================================
 def parse_durasi(nilai):
     if not isinstance(nilai, str):
         return np.nan
     pola = r"^(?:(\d+)Day)?(?:(\d+)Hour)?(?:(\d+)Min)?(?:(\d+)Sec)?$"
     m = re.match(pola, nilai.strip())
-    if not m:
+    if not m or not any(m.groups()):
         return np.nan
     hari, jam, menit, detik = [int(x) if x else 0 for x in m.groups()]
     return hari + jam / 24 + menit / 1440 + detik / 86400
@@ -186,14 +191,26 @@ def render_kpi(col, value, label, sub="", accent=""):
     )
 
 
-@st.cache_data
-def get_sheet_names(file_path):
-    return pd.ExcelFile(file_path).sheet_names
+@st.cache_data(ttl=60)
+def ambil_excel_gdrive(url):
+    resp = requests.get(url, timeout=30)
+    resp.raise_for_status()
+    # Pastikan file yang diterima benar-benar berkas .xlsx (header ZIP 'PK'), bukan halaman HTML login
+    if not resp.content.startswith(b"PK"):
+        raise ValueError(
+            "File tidak terbaca sebagai Excel (.xlsx). Pastikan akses Google Drive sudah diatur ke 'Anyone with the link (Viewer)'."
+        )
+    return resp.content
 
 
-@st.cache_data
-def muat_sheet(file_path, sheet):
-    df = pd.read_excel(file_path, sheet_name=sheet, dtype=str)
+@st.cache_data(ttl=60)
+def get_sheet_names(file_bytes):
+    return pd.ExcelFile(io.BytesIO(file_bytes), engine="openpyxl").sheet_names
+
+
+@st.cache_data(ttl=60)
+def muat_sheet(file_bytes, sheet):
+    df = pd.read_excel(io.BytesIO(file_bytes), sheet_name=sheet, dtype=str, engine="openpyxl")
     return df.loc[:, [c for c in df.columns if not str(c).startswith("Unnamed")]]
 
 
@@ -217,31 +234,8 @@ def bersihkan(df):
 
 
 # ==============================================================================
-# MUAT SUMBER DATA OTOMATIS
+# MUAT SUMBER DATA OTOMATIS DARI GOOGLE DRIVE
 # ==============================================================================
-import io
-import requests
-
-# Ganti dengan FILE_ID Google Drive Anda
-FILE_ID = "1TU5Th-Rif7xtCToO_qMV9V6ZJoFlzQq5"
-GDRIVE_URL = f"https://drive.google.com/uc?export=download&id={FILE_ID}"
-
-@st.cache_data(ttl=60)
-def ambil_excel_gdrive(url):
-    resp = requests.get(url, timeout=30)
-    resp.raise_for_status()
-    return resp.content
-
-@st.cache_data(ttl=60)
-def get_sheet_names(file_bytes):
-    return pd.ExcelFile(io.BytesIO(file_bytes), engine="openpyxl").sheet_names
-
-@st.cache_data(ttl=60)
-def muat_sheet(file_bytes, sheet):
-    df = pd.read_excel(io.BytesIO(file_bytes), sheet_name=sheet, dtype=str, engine="openpyxl")
-    return df.loc[:, [c for c in df.columns if not str(c).startswith("Unnamed")]]
-
-# Tombol paksa refresh instan di sidebar
 with st.sidebar:
     if st.button("🔄 Refresh Data Terbaru", use_container_width=True):
         st.cache_data.clear()
@@ -249,48 +243,39 @@ with st.sidebar:
 
 try:
     sumber_data = ambil_excel_gdrive(GDRIVE_URL)
+    semua_sheet = get_sheet_names(sumber_data)
 except Exception as e:
     st.error(f"Gagal mengambil data dari Google Drive: {e}")
     st.stop()
-
-semua_sheet = get_sheet_names(sumber_data)
 
 # ==============================================================================
 # SIDEBAR: PARAMETER ASUMSI BIAYA & AMBANG (Opsional / Advanced)
 # ==============================================================================
 with st.sidebar:
     st.header("⚙️ Parameter Model (P0)")
-    default_sheets = ["AGST"] if "AGST" in semua_sheet else ([semua_sheet[0]] if semua_sheet else [])
-    sheets_terpilih = st.multiselect(
-        "Pilih Sheet",
-        options=semua_sheet,
-        default=default_sheets,
-        placeholder="Pilih minimal 1 sheet",
-    )
+
+    if not semua_sheet:
+        st.error("File Excel tidak memiliki sheet yang dapat dibaca.")
+        st.stop()
+
+    pilih_semua = st.checkbox("Gunakan semua sheet otomatis", value=False)
+
+    if pilih_semua:
+        sheets_terpilih = semua_sheet
+        st.caption(f"Sheet aktif ({len(sheets_terpilih)}): {', '.join(sheets_terpilih)}")
+    else:
+        # Otomatis memilih sheet terakhir (terbaru) tanpa hardcode nama bulan
+        default_sheets = [semua_sheet[-1]]
+        sheets_terpilih = st.multiselect(
+            "Pilih Sheet",
+            options=semua_sheet,
+            default=default_sheets,
+            placeholder="Pilih minimal 1 sheet",
+        )
+
     if not sheets_terpilih:
         st.warning("Pilih minimal 1 sheet untuk menampilkan dashboard.")
         st.stop()
-
-    ambang_hari = st.number_input("Ambang Offline (Hari)", min_value=1, max_value=365, value=90, step=1)
-
-    st.divider()
-    st.subheader("Asumsi Biaya Dasar (Rp/ONT/Bln)")
-    c_maint = st.number_input("Pemeliharaan Jaringan (Tetap)", value=20_000, step=1_000)
-    c_lic = st.number_input("Lisensi & Monitoring NMS (Hemat)", value=5_000, step=1_000)
-    c_dep = st.number_input("Penyusutan Perangkat (Tetap)", value=30_000, step=1_000)
-    c_field = st.number_input("Operasional Lapangan (Hemat)", value=15_000, step=1_000)
-    c_traf = st.number_input("Trafik / Bandwidth (Sudah Nol)", value=45_000, step=1_000)
-
-    st.divider()
-    st.subheader("Asumsi Pemulihan Aset")
-    nilai_perangkat = st.number_input("Nilai Perangkat / Unit (Rp)", value=750_000, step=50_000)
-    biaya_tarik = st.number_input("Biaya / Kunjungan Tarik (Rp)", value=150_000, step=10_000)
-    unit_per_kunjungan = st.number_input("Unit / Kunjungan", min_value=1, value=3, step=1)
-
-c_relevan = c_maint + c_lic + c_dep + c_field
-c_dapat_dasar = c_lic + c_field
-c_tetap = c_maint + c_dep
-
 # ==============================================================================
 # PENGOLAHAN DATA DASAR (POPULASI PENUH SEBELUM FILTER GLOBAL)
 # ==============================================================================
