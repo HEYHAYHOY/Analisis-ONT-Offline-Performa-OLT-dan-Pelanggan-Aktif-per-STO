@@ -219,9 +219,38 @@ def bersihkan(df):
 # ==============================================================================
 # MUAT SUMBER DATA OTOMATIS
 # ==============================================================================
-sumber_data = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Datek Project.xlsx")
-if not os.path.exists(sumber_data):
-    st.error("File `Datek Project.xlsx` tidak ditemukan di folder yang sama dengan skrip ini.")
+import io
+import requests
+
+# Ganti dengan FILE_ID Google Drive Anda
+FILE_ID = "1TU5Th-Rif7xtCToO_qMV9V6ZJoFlzQq5"
+GDRIVE_URL = f"https://drive.google.com/uc?export=download&id={FILE_ID}"
+
+@st.cache_data(ttl=60)
+def ambil_excel_gdrive(url):
+    resp = requests.get(url, timeout=30)
+    resp.raise_for_status()
+    return resp.content
+
+@st.cache_data(ttl=60)
+def get_sheet_names(file_bytes):
+    return pd.ExcelFile(io.BytesIO(file_bytes), engine="openpyxl").sheet_names
+
+@st.cache_data(ttl=60)
+def muat_sheet(file_bytes, sheet):
+    df = pd.read_excel(io.BytesIO(file_bytes), sheet_name=sheet, dtype=str, engine="openpyxl")
+    return df.loc[:, [c for c in df.columns if not str(c).startswith("Unnamed")]]
+
+# Tombol paksa refresh instan di sidebar
+with st.sidebar:
+    if st.button("🔄 Refresh Data Terbaru", use_container_width=True):
+        st.cache_data.clear()
+        st.rerun()
+
+try:
+    sumber_data = ambil_excel_gdrive(GDRIVE_URL)
+except Exception as e:
+    st.error(f"Gagal mengambil data dari Google Drive: {e}")
     st.stop()
 
 semua_sheet = get_sheet_names(sumber_data)
